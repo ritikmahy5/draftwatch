@@ -266,10 +266,11 @@ scripts/demo.sh                                          # the primary use case 
 - **SmolLM2's planted regression did not happen,** and its control run regressed on code from
   step 200. On SmolLM2 the detectors can be scored for false alarms and, on code, for detection
   on the trunk's checkpoints, but not for detection delay.
-- **A refused resubmission stops the scheduled watch.** During the full runs, Slurm refused the
-  schedule's own resubmission 13 times ("Unexpected message received"), and each time the
-  schedule had to be started again. The fix is to retry the resubmission with a backoff before
-  stopping, and to alert when it stops.
+- **A refused resubmission stopped the scheduled watch.** During the full runs, Slurm refused
+  the schedule's own resubmission 13 times ("Unexpected message received"), and each time the
+  schedule had to be started again. The schedule now retries a refused resubmission after 30 s,
+  1, 2, and 4 minutes before it stops, and a stop raises a `SCHEDULE STOPPED` alert; neither has
+  run on Explorer yet.
 - **Four measurements were never taken.** Slurm refused four submissions ("Unexpected message
   received"); they were alerted but not resubmitted. The scoring tool lists them and scores
   without them. Such a refusal is now retried: the next `watch` pass submits the job again, up to

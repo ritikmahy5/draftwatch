@@ -82,7 +82,10 @@ re-measures final checkpoints forever.
   slurm`, looping `watch` is refused, because cluster login nodes are not for long-running processes
   (Explorer's policy: do not run jobs on login nodes). Instead, `draftwatch schedule` submits a
   small CPU-only Slurm job that runs `watch --once` and then resubmits itself with
-  `--begin=now+<interval>` (default 15 minutes). A one-off `watch --once` from a login node is
+  `--begin=now+<interval>` (default 15 minutes). If sbatch refuses the resubmission, the job
+  retries it after 30 s, 1, 2, and 4 minutes; only if every attempt is refused does the
+  schedule stop, and the pass that runs next raises one `SCHEDULE STOPPED` alert (F6). A
+  one-off `watch --once` from a login node is
   allowed because it only fingerprints sampled blocks and submits jobs. On Explorer, processes on
   login nodes have been killed, so `schedule` is the way to run there, and one-off commands run best
   in a job (`sbatch --wrap`).
@@ -134,6 +137,7 @@ partition with several GPU models, name the model in the job's resources (for ex
 - Besides detection errors and regressions, a measurement that fails for good is alerted: its
   job is FAILED and no retry is left, including a submission the executor refused. Its
   checkpoint has no result for that probe until `draftwatch submit` measures it again.
+- A scheduled watch that stops (F3) is alerted once per stop.
 - Actions on regression (optional, per target): `notify`; `retrain_draft` submits a
   user-configured training command through the same executor abstraction, at most once per
   target and draft version, with the regression's context in `DRAFTWATCH_*` environment

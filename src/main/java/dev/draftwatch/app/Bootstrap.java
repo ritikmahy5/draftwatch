@@ -35,6 +35,7 @@ import dev.draftwatch.events.EventBus;
 import dev.draftwatch.events.MeasurementFailed;
 import dev.draftwatch.events.MeasurementStored;
 import dev.draftwatch.events.RegressionDetected;
+import dev.draftwatch.events.ScheduleStopped;
 import dev.draftwatch.exec.Executor;
 import dev.draftwatch.exec.JobPoller;
 import dev.draftwatch.exec.LocalExecutor;
@@ -313,6 +314,10 @@ public final class Bootstrap {
           e -> notifier.notify(AlertFormat.line(e)));
       bus.subscribe(
           MeasurementFailed.class,
+          "alert " + notifier.name(),
+          e -> notifier.notify(AlertFormat.line(e)));
+      bus.subscribe(
+          ScheduleStopped.class,
           "alert " + notifier.name(),
           e -> notifier.notify(AlertFormat.line(e)));
     }

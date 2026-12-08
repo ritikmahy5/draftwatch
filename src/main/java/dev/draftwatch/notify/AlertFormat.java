@@ -4,6 +4,7 @@ import dev.draftwatch.domain.Checkpoint;
 import dev.draftwatch.events.DetectionEvent;
 import dev.draftwatch.events.DetectionSubject;
 import dev.draftwatch.events.MeasurementFailed;
+import dev.draftwatch.events.ScheduleStopped;
 import dev.draftwatch.exec.FailureReason;
 import dev.draftwatch.exec.Job;
 import dev.draftwatch.exec.StateChange;
@@ -38,5 +39,16 @@ public final class AlertFormat {
         + job.spec().probe().probe().id() + ", job " + job.id() + ", attempt " + job.attempt()
         + ": " + last.failureReason().map(FailureReason::wireName).orElse("failed") + ": "
         + last.cause() + "; checkpoint " + c.path();
+  }
+
+  /**
+   * For example {@code 2026-10-01T12:00:00Z SCHEDULE STOPPED at 2026-10-01T11:59:40Z: the
+   * scheduled watch could not resubmit itself; see /state/schedule/watch.log, then run
+   * 'draftwatch schedule' again}.
+   */
+  public static String line(ScheduleStopped event) {
+    return event.at() + " SCHEDULE STOPPED at " + event.stoppedAt()
+        + ": the scheduled watch could not resubmit itself; see " + event.log()
+        + ", then run 'draftwatch schedule' again";
   }
 }

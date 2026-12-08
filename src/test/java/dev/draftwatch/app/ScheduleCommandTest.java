@@ -3,13 +3,19 @@ package dev.draftwatch.app;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import dev.draftwatch.config.ConfigLoader;
 import dev.draftwatch.config.ConfigValidator;
 import dev.draftwatch.config.SbatchOptions;
+import dev.draftwatch.notify.LogFileNotifier;
 import dev.draftwatch.testing.FakeSlurm;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -124,5 +130,82 @@ public class ScheduleCommandTest {
     Files.writeString(schedule(p).stopped(), "2026-10-01T16:15:00Z\n");
     run(p, "status");
     assertTrue(cli.out(), cli.out().contains("schedule: STOPPED at 2026-10-01T16:15:00Z"));
+  }
+
+  // --- a refused resubmission is retried; a stop is alerted once ---------------------------------
+
+  @Test
+  public void theScriptRetriesARefusedResubmissionWithABackoffBeforeStopping() throws IOException {
+    Project p = project("slurm");
+    run(p, "schedule");
+    String script = Files.readString(schedule(p).script());
+    assertTrue(script, script.contains("for wait in 0 30 60 120 240; do"));
+    assertTrue(script, script.contains("sleep \"$wait\""));
+    assertTrue(script, script.contains("no longer holds this schedule's token"));
+    assertTrue(script, script.contains("resubmission failed on all $attempt attempts"));
+    assertTrue(
+        "the token is checked again before every retry",
+        script.indexOf("sleep \"$wait\"") < script.lastIndexOf("$dir/active"));
+    assertTrue(
+        "the stop is recorded only after the loop",
+        script.indexOf("done\n") < script.indexOf("> \"$dir/stopped\""));
+  }
+
+  @Test
+  public void retryDelaysAreEmbeddedInOrderAndNeverNegative() throws IOException {
+    Project p = project("slurm");
+    Schedule s = schedule(p);
+    Instant at = Instant.parse("2026-10-01T16:00:00Z");
+    String none = s.script("t", Duration.ofMinutes(15), at, List.of());
+    assertTrue(none, none.contains("for wait in 0; do"));
+    List<Duration> delays = List.of(Duration.ofSeconds(5), Duration.ofMinutes(2));
+    String two = s.script("t", Duration.ofMinutes(15), at, delays);
+    assertTrue(two, two.contains("for wait in 0 5 120; do"));
+    try {
+      s.script("t", Duration.ofMinutes(15), at, List.of(Duration.ofSeconds(-1)));
+      fail("a negative delay is refused");
+    } catch (IllegalArgumentException e) {
+      assertTrue(e.getMessage(), e.getMessage().contains("is negative"));
+    }
+  }
+
+  @Test
+  public void aStoppedScheduleIsAlertedOnceByTheNextWatchPass() throws IOException {
+    Project p = project("slurm");
+    run(p, "schedule");
+    Schedule s = schedule(p);
+    Path alerts = p.state().resolve(LogFileNotifier.FILE);
+    Files.writeString(s.stopped(), "2026-10-01T16:15:00Z\n");
+
+    assertEquals(cli.err(), Cli.EXIT_OK, run(p, "watch", "--once"));
+    assertTrue(cli.err(), cli.err().contains("ALERT "));
+    assertTrue(cli.err(), cli.err().contains("SCHEDULE STOPPED at 2026-10-01T16:15:00Z"));
+    assertTrue(cli.err(), cli.err().contains("then run 'draftwatch schedule' again"));
+    assertEquals(1, scheduleStops(alerts));
+    assertEquals("2026-10-01T16:15:00Z", s.alertedStop().orElseThrow());
+
+    assertEquals(Cli.EXIT_OK, run(p, "watch", "--once"));
+    assertFalse("alerted once per stop", cli.err().contains("SCHEDULE STOPPED"));
+    assertEquals(1, scheduleStops(alerts));
+
+    Files.writeString(s.stopped(), "2026-10-02T09:00:00Z\n"); // rescheduled, then stopped again
+    assertEquals(Cli.EXIT_OK, run(p, "watch", "--once"));
+    assertTrue(cli.err(), cli.err().contains("SCHEDULE STOPPED at 2026-10-02T09:00:00Z"));
+    assertEquals(2, scheduleStops(alerts));
+  }
+
+  @Test
+  public void aRunningScheduleIsNotAlerted() throws IOException {
+    Project p = project("slurm");
+    run(p, "schedule");
+    assertEquals(cli.err(), Cli.EXIT_OK, run(p, "watch", "--once"));
+    assertFalse(cli.err(), cli.err().contains("SCHEDULE STOPPED"));
+    assertFalse(Files.exists(schedule(p).stopAlerted()));
+  }
+
+  private static long scheduleStops(Path alerts) throws IOException {
+    return Files.readAllLines(alerts, StandardCharsets.UTF_8).stream()
+        .filter(line -> line.contains("SCHEDULE STOPPED"))
+        .count();
   }
 }

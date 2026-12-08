@@ -5,15 +5,20 @@ import dev.draftwatch.config.ConfigLoader;
 import dev.draftwatch.config.DraftwatchConfig;
 import dev.draftwatch.config.ExecutorType;
 import dev.draftwatch.discovery.Discovery;
+import dev.draftwatch.events.ScheduleStopped;
 import dev.draftwatch.exec.Job;
+import dev.draftwatch.store.AtomicFiles;
 import dev.draftwatch.store.StateLock;
 import dev.draftwatch.store.StateLockException;
 import dev.draftwatch.store.StoreException;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -103,12 +108,33 @@ public final class WatchCommand implements CliCommand {
     }
     try {
       context.out().println("watch pass at " + s.clock().instant());
+      alertIfScheduleStopped(context, s);
       print(context.out(), watch.pass(), s);
       return Cli.EXIT_OK;
     } catch (StoreException e) {
       return context.fail(e.getMessage());
     } finally {
       lock.close();
+    }
+  }
+
+  /**
+   * Alerts once per stop of the scheduled watch. The schedule script records the stop and then
+   * runs this pass, so the alert goes out at once; later passes stay quiet until the next stop.
+   * The alert is raised before the pass, so a crash in the pass does not lose it.
+   */
+  static void alertIfScheduleStopped(CommandContext context, Services s) {
+    Schedule schedule = Schedule.of(s.config(), List.of());
+    try {
+      Optional<String> stoppedAt = schedule.stoppedAt();
+      if (stoppedAt.isEmpty() || stoppedAt.equals(schedule.alertedStop())) {
+        return;
+      }
+      s.bus().publish(new ScheduleStopped(s.clock().instant(), stoppedAt.get(), schedule.log()));
+      AtomicFiles.write(
+          schedule.stopAlerted(), (stoppedAt.get() + "\n").getBytes(StandardCharsets.UTF_8));
+    } catch (IOException e) {
+      context.err().println("draftwatch: cannot check whether the schedule stopped: " + e);
     }
   }
 

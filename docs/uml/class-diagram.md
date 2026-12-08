@@ -49,6 +49,7 @@ classDiagram
   class WatchCommand {
     <<final>>
     ~DEFAULT_INTERVAL$ Duration
+    ~alertIfScheduleStopped(CommandContext, Services)$ void
   }
   class WatchService {
     <<final>>
@@ -109,8 +110,10 @@ classDiagram
     -dir Path
     -jobName String
     +options() List~String~
+    +RESUBMIT_RETRY_DELAYS$ List~Duration~
     +resubmitOptions(Duration) List~String~
     +script(String token, Duration, Instant) String
+    +script(String token, Duration, Instant, List~Duration~) String
     +watchCommand() List~String~
   }
 
@@ -958,6 +961,7 @@ classDiagram
     +SQUEUE_FORMAT$ String
     +SACCT_FORMAT$ String
     +TIME_FORMAT$ String
+    +TEMPORARY_SBATCH_ERRORS$ List~String~
     +submit(List~String~, Path, List~String~, Set~String~) SlurmJobId
     +queue(SlurmJobId) Optional~QueueEntry~
     +queueByName(String, String) List~QueueEntry~
@@ -1308,6 +1312,11 @@ classDiagram
     <<final>>
     -job Job
   }
+  class ScheduleStopped {
+    <<final>>
+    -stoppedAt String
+    -log Path
+  }
   class SubscriberFailed {
     <<final>>
     -subscriber String
@@ -1341,6 +1350,7 @@ classDiagram
 
   Event <|.. MeasurementStored
   Event <|.. MeasurementFailed
+  Event <|.. ScheduleStopped
   Event <|.. SubscriberFailed
   Event <|.. BaselinePinned
   Event <|.. DetectionEvent
@@ -1453,6 +1463,7 @@ classDiagram
     <<final>>
     +line(DetectionEvent)$ String
     +line(MeasurementFailed)$ String
+    +line(ScheduleStopped)$ String
   }
   class RegressionAction {
     <<interface, Command>>
