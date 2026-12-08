@@ -61,7 +61,11 @@ draftwatch/
                    the evaluation's scoring tool (its own Gradle source set, which depends on the
                    engine and never the other way round): archive export, ground truth, probe
                    subsets, replay through the engine's detectors, metrics, and traced output
+  src/bench/java/dev/draftwatch/bench/
+                   the fingerprinting benchmark (its own source set too; ./gradlew
+                   benchFingerprint): sampled, full, and cached timings per directory
   src/test/java/dev/draftwatch/   JUnit tests, one package per main package, plus scoring/
+                                  and bench/
   src/test/resources/fixtures/    report and Slurm fixtures (synthetic_* invented, real_* recorded)
   python/          the reference vLLM harness (measure_acceptance.py) and its unit tests
   evaluation/      the evaluation's tooling: probe and training-data builders, training, pilot
@@ -186,7 +190,7 @@ The proposal's objective 7 (validation on real runs, Section 11's timeline) is t
 | Detector calibration (tuned defaults) | Not started | Scoring output is its input |
 | Retraining loop with a real draft-training script | Partial | `action/RetrainDraftAction`, tested end to end with a fake script |
 | Multi-day scheduled run with injected failures | Partial | The full runs' scheduled watch ran for about five days, but needed restarting (see Known Issues); no failures were injected |
-| Performance of fingerprinting large checkpoints | Not started | |
+| Performance of fingerprinting large checkpoints | Partial | `./gradlew benchFingerprint` (`src/bench/`). On a local NVMe SSD, a 40 GiB checkpoint of 8 files took 0.26 s sampled (64 MiB read), 43 to 45 s full, and under 1 ms from the cache; not yet measured on Explorer's file system |
 
 ## Scope and Design Changes Since Phase 1
 
@@ -226,7 +230,7 @@ Each pattern is justified in its class's Javadoc; `docs/ARCHITECTURE.md` has the
 
 ## Testing
 
-- **Unit tests:** JUnit 4.13.2, 674 Java tests in 83 classes, one test package per main package.
+- **Unit tests:** JUnit 4.13.2, 697 Java tests in 84 classes, one test package per main package.
   They cover every detector, trigger rule, job state transition, configuration rule, estimator,
   and report rule, and every scoring metric. Statistical code uses seeded random number
   generators and the tests assert exact values. The paired bootstrap is cross-checked against an
@@ -235,7 +239,7 @@ Each pattern is justified in its class's Javadoc; `docs/ARCHITECTURE.md` has the
   breaks exactly that rule. The Slurm executor is tested against `squeue` and `sacct` output
   recorded on Explorer. `StateLockTest` checks that racing processes see exactly one lock holder,
   and that a lock is taken over only when its holder is provably gone.
-- **End-to-end tests:** 34 tests run the real command line or the scoring tool in temporary
+- **End-to-end tests:** 39 tests run the real command line or the scoring tool in temporary
   directories:
   - `WatchEndToEndTest`: checkpoints appearing over time are measured exactly as the trigger rules
     allow, and two concurrent watch processes never both submit;
