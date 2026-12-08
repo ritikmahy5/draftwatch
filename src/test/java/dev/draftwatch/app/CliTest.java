@@ -98,7 +98,7 @@ public class CliTest {
             "init",
             "validate",
             "watch [--once] [--interval 60s]",
-            "submit <target> <ckpt>",
+            "submit <target> <ckpt> [--probe <id>]",
             "schedule [--interval 15m]",
             "unschedule",
             "status",

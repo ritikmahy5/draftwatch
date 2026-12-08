@@ -23,15 +23,19 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * {@code draftwatch submit <target> <checkpoint>}: measures one checkpoint with every probe of
- * its target, under the state lock. The checkpoint goes through the same
+ * {@code draftwatch submit <target> <checkpoint> [--probe <id>]...}: measures one checkpoint with
+ * every probe of its target, or only with the probes named, under the state lock. Naming a probe
+ * re-takes one missing measurement without measuring the target's other probes again. The
+ * checkpoint goes through the same
  * completion, step, and fingerprint logic as {@code watch}; trigger rules do not apply to an
  * explicit request. With the local executor the command waits until its jobs are done; with the
  * slurm executor it returns once sbatch has accepted them, and {@code watch --once} or the
@@ -48,13 +52,24 @@ public final class SubmitCommand implements CliCommand {
 
   @Override
   public int run(CommandContext context, List<String> args) {
-    if (args.size() != 2) {
-      context.err().println("draftwatch submit: expected <target> <checkpoint>; see --help");
-      return Cli.EXIT_USAGE;
+    List<String> positional = new ArrayList<>();
+    Set<String> probeIds = new LinkedHashSet<>();
+    for (int i = 0; i < args.size(); i++) {
+      String arg = args.get(i);
+      if (arg.equals("--probe") && i + 1 < args.size()) {
+        probeIds.add(args.get(++i));
+      } else if (arg.startsWith("--")) {
+        return usage(context);
+      } else {
+        positional.add(arg);
+      }
+    }
+    if (positional.size() != 2) {
+      return usage(context);
     }
     Path checkpointDir;
     try {
-      checkpointDir = Paths.get(args.get(1));
+      checkpointDir = Paths.get(positional.get(1));
     } catch (InvalidPathException e) {
       context.err().println("draftwatch submit: invalid checkpoint path: " + e.getMessage());
       return Cli.EXIT_USAGE;
@@ -66,12 +81,21 @@ public final class SubmitCommand implements CliCommand {
       context.err().println(e.getMessage());
       return Cli.EXIT_FAILURE;
     }
-    Optional<TargetConfig> target = config.target(args.get(0));
+    Optional<TargetConfig> target = config.target(positional.get(0));
     if (target.isEmpty()) {
       String configured =
           config.targets().stream().map(TargetConfig::name).collect(Collectors.joining(", "));
-      return context.fail("unknown target '" + args.get(0) + "'; configured: " + configured);
+      return context.fail("unknown target '" + positional.get(0) + "'; configured: " + configured);
     }
+    List<String> targetProbes = target.get().probeIds();
+    for (String id : probeIds) {
+      if (!targetProbes.contains(id)) {
+        return context.fail(
+            "probe '" + id + "' is not one of target " + target.get().name() + "'s probes: "
+                + String.join(", ", targetProbes));
+      }
+    }
+    List<String> chosen = probeIds.isEmpty() ? targetProbes : List.copyOf(probeIds);
     Services s = services.apply(config);
     MeasurementRunner runner = s.runner();
     StateLock.Held lock;
@@ -81,7 +105,7 @@ public final class SubmitCommand implements CliCommand {
       return context.fail(e.getMessage());
     }
     try {
-      return submit(context, s, runner, target.get(), checkpointDir);
+      return submit(context, s, runner, target.get(), checkpointDir, chosen);
     } catch (CheckpointRejectedException
         | FingerprintException
         | PromptSetException
@@ -96,19 +120,26 @@ public final class SubmitCommand implements CliCommand {
     }
   }
 
+  private static int usage(CommandContext context) {
+    context.err().println(
+        "draftwatch submit: expected <target> <checkpoint> [--probe <id>]...; see --help");
+    return Cli.EXIT_USAGE;
+  }
+
   private static int submit(
       CommandContext context,
       Services s,
       MeasurementRunner runner,
       TargetConfig target,
-      Path checkpointDir)
+      Path checkpointDir,
+      List<String> probeIds)
       throws InterruptedException {
     PrintStream out = context.out();
     Checkpoint checkpoint =
         s.inspector()
             .inspect(target.target(), checkpointDir, s.completionPolicy(target.completion()));
     List<ResolvedProbe> probes = new ArrayList<>();
-    for (String id : target.probeIds()) {
+    for (String id : probeIds) {
       Probe probe = s.config().probe(id).orElseThrow();
       probes.add(s.probeResolver().resolve(probe));
     }

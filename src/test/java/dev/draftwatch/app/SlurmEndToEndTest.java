@@ -172,6 +172,36 @@ public class SlurmEndToEndTest {
     assertEquals("FAILED", state(jobs(p).get(0)));
   }
 
+  // --- submit --probe re-takes one measurement without measuring the other probes again ---------
+
+  @Test
+  public void submitWithAProbeMeasuresOnlyThatProbe() throws IOException {
+    Project p = project().secondProbe().write();
+    Path ckpt = p.checkpoint(100, (byte) 1);
+    assertEquals(
+        cli.err(), Cli.EXIT_OK, run(p, "submit", "run", ckpt.toString(), "--probe", "code"));
+    assertEquals(1, slurm.jobs().size());
+    assertTrue(cli.out(), cli.out().contains("probe code SUBMITTED"));
+    assertFalse(cli.out(), cli.out().contains("probe chat"));
+    assertEquals(cli.err(), Cli.EXIT_OK, run(p, "submit", "run", ckpt.toString()));
+    assertEquals("without --probe, every probe of the target", 3, slurm.jobs().size());
+    assertTrue(cli.out(), cli.out().contains("probe chat SUBMITTED"));
+  }
+
+  @Test
+  public void submitRefusesAProbeTheTargetDoesNotMeasure() throws IOException {
+    Project p = project().write();
+    Path ckpt = p.checkpoint(100, (byte) 1);
+    assertEquals(
+        Cli.EXIT_FAILURE, run(p, "submit", "run", ckpt.toString(), "--probe", "code"));
+    String err = cli.err();
+    assertTrue(err, err.contains("probe 'code' is not one of target run's probes: chat"));
+    assertEquals(Cli.EXIT_USAGE, run(p, "submit", "run", ckpt.toString(), "--probe"));
+    assertTrue(cli.err(), cli.err().contains("expected <target> <checkpoint> [--probe <id>]..."));
+    assertEquals(Cli.EXIT_USAGE, run(p, "submit", "run", ckpt.toString(), "--every", "chat"));
+    assertEquals(List.of(), slurm.jobs());
+  }
+
   // --- a lock whose holder job is gone from squeue is taken over --------------------------------
 
   @Test

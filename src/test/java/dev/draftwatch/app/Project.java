@@ -24,6 +24,7 @@ final class Project {
   private String checkpointType = "full";
   private String executorType = "local";
   private int maxRetries = 0;
+  private boolean secondProbe;
   private String onRegression = "";
   private String draftPath = "draft";
   private String temperature = "0";
@@ -101,6 +102,12 @@ final class Project {
     return this;
   }
 
+  /** Adds a second probe, {@code code}, to the target: {@code chat} with another seed. */
+  Project secondProbe() {
+    secondProbe = true;
+    return this;
+  }
+
   Path dir() {
     return dir;
   }
@@ -149,13 +156,23 @@ final class Project {
               "    decoding: { temperature: " + temperature + ", max_new_tokens: 16,"
                   + " num_speculative_tokens: 3, dtype: bfloat16 }",
               "    seeds: " + seeds,
+              secondProbe
+                  ? String.join(
+                      "\n",
+                      "  - id: code",
+                      "    draft: { id: my-draft, path: \"" + draftPath + "\", structure: chain }",
+                      "    prompts: { path: prompts.jsonl }",
+                      "    decoding: { temperature: " + temperature + ", max_new_tokens: 16,"
+                          + " num_speculative_tokens: 3, dtype: bfloat16 }",
+                      "    seeds: [1]")
+                  : "",
               "targets:",
               "  - name: run",
               "    checkpoint_dirs: [runs]",
               "    checkpoint_type: " + checkpointType,
               checkpointType.equals("adapter") ? "    base_model: base" : "",
               "    completion: { marker: DONE }",
-              "    probes: [chat]",
+              "    probes: [chat" + (secondProbe ? ", code" : "") + "]",
               detectors.isEmpty() ? "" : "    detectors: " + detectors,
               triggers.isEmpty() ? "" : "    triggers: " + triggers,
               onRegression.isEmpty() ? "" : "    on_regression: " + onRegression,

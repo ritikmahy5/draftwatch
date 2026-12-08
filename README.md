@@ -275,7 +275,8 @@ scripts/demo.sh                                          # the primary use case 
   received"); they were alerted but not resubmitted. The scoring tool lists them and scores
   without them. Such a refusal is now retried: the next `watch` pass submits the job again, up to
   `max_retries` (ARCHITECTURE.md, "Job state machine"). The four measurements themselves have not
-  been taken again.
+  been taken again; `draftwatch submit <target> <ckpt> --probe <id>` takes one without measuring
+  the target's other probes again.
 - **B0's intervals are too narrow at small probe sizes:** they cover the reference value 92.0% to
   93.2% of the time at 25 prompts, against an expected 95.3%.
 - **Not yet tested on GPUs or over long periods:** adapter checkpoints, repeated measurements of

@@ -54,7 +54,9 @@ with a draft model, and who train on a shared cluster (Slurm) or a single GPU ma
   For an adapter checkpoint, the fingerprint also covers the base model's weights, so the same
   adapter on a different base model is a different checkpoint.
 - Manual submission: `draftwatch submit <target> <checkpoint-path>` runs the same
-  completion, step, and fingerprint logic.
+  completion, step, and fingerprint logic. It measures with every probe of the target, or,
+  with `--probe <id>` (repeatable), only with the probes named, so one missing measurement
+  can be taken again without measuring the other probes again.
 
 ### F2 — Trigger rules
 Decide whether a discovered checkpoint gets measured for a given probe. Each rule returns
@@ -155,17 +157,17 @@ partition with several GPU models, name the model in the job's resources (for ex
 ## CLI
 
 ```
-draftwatch init                              create draftwatch.yaml template + state directory
-draftwatch validate                          validate config, print resolved probes and trigger chains
-draftwatch watch [--once] [--interval 60s]   discover → trigger → submit → poll → detect
-draftwatch submit <target> <ckpt>            queue measurements for one checkpoint
-draftwatch schedule [--interval 15m]         Slurm only: self-resubmitting watch --once job
-draftwatch unschedule                        cancel the scheduled watch job
-draftwatch status                            non-terminal and recently failed jobs
-draftwatch history <target> --probe <id>     results in step order
-draftwatch diff <ckptA> <ckptB> --probe <id> compare two measurements with provenance
-draftwatch report [--out report.html]        static HTML report
-draftwatch baseline <target> [<ckpt>]        set or show the baseline checkpoint
+draftwatch init                                   create draftwatch.yaml template + state directory
+draftwatch validate                               validate config, print resolved probes and trigger chains
+draftwatch watch [--once] [--interval 60s]        discover → trigger → submit → poll → detect
+draftwatch submit <target> <ckpt> [--probe <id>]  queue measurements for one checkpoint
+draftwatch schedule [--interval 15m]              Slurm only: self-resubmitting watch --once job
+draftwatch unschedule                             cancel the scheduled watch job
+draftwatch status                                 non-terminal and recently failed jobs
+draftwatch history <target> --probe <id>          results in step order
+draftwatch diff <ckptA> <ckptB> --probe <id>      compare two measurements with provenance
+draftwatch report [--out report.html]             static HTML report
+draftwatch baseline <target> [<ckpt>]             set or show the baseline checkpoint
 ```
 
 ## Configuration (`draftwatch.yaml`)

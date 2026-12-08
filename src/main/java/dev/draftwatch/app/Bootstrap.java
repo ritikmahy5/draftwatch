@@ -111,7 +111,9 @@ public final class Bootstrap {
               "[--once] [--interval 60s]",
               "discover -> trigger -> submit -> poll -> detect"),
           CommandUsage.of(
-              "submit", "<target> <ckpt>", "queue measurements for one checkpoint"),
+              "submit",
+              "<target> <ckpt> [--probe <id>]",
+              "queue measurements for one checkpoint"),
           CommandUsage.of(
               "schedule", "[--interval 15m]", "Slurm only: self-resubmitting watch --once job"),
           CommandUsage.of("unschedule", "", "cancel the scheduled watch job"),
