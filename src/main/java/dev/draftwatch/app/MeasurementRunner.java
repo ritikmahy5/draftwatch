@@ -109,7 +109,9 @@ public final class MeasurementRunner {
 
   /**
    * Submits a CREATED job's current attempt, recording the exact command in the attempt's
-   * {@code invocation.json} first. A refused submission makes the job FAILED.
+   * {@code invocation.json} first. A refused submission makes the job FAILED: with
+   * SUBMISSION_UNAVAILABLE, which the retry policy retries, if the executor reports the refusal
+   * as temporary, and with SUBMISSION_FAILED otherwise.
    */
   public Job submit(Job job) {
     if (job.state() != JobState.CREATED) {
@@ -122,7 +124,9 @@ public final class MeasurementRunner {
       JobHandle handle = executor.submit(spec);
       next = job.submitted(handle, handle.submittedAt());
     } catch (ExecutorException e) {
-      next = job.failed(FailureReason.SUBMISSION_FAILED, e.getMessage(), clock.instant());
+      FailureReason reason =
+          e.isTemporary() ? FailureReason.SUBMISSION_UNAVAILABLE : FailureReason.SUBMISSION_FAILED;
+      next = job.failed(reason, e.getMessage(), clock.instant());
     }
     jobs.save(next);
     publishIfFailedForGood(next);

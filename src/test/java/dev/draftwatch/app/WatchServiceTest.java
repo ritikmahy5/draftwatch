@@ -62,10 +62,15 @@ public class WatchServiceTest {
   }
 
   private WatchService watch(String probes, String targetProbes) throws Exception {
+    return watch(probes, targetProbes, 0);
+  }
+
+  private WatchService watch(String probes, String targetProbes, int maxRetries)
+      throws Exception {
     String yaml =
         String.join(
             "\n",
-            "executor: { type: local, max_retries: 0 }",
+            "executor: { type: local, max_retries: " + maxRetries + " }",
             "harness: { command: [h] }",
             "probes:",
             probes,
@@ -84,7 +89,7 @@ public class WatchServiceTest {
         new MeasurementRunner(
             executor,
             new JobPoller(executor, new ReportParser(new MetricCalculator()), clock),
-            new RetryPolicy(0),
+            new RetryPolicy(maxRetries),
             jobs,
             results,
             new EventBus(message -> {}, clock),
@@ -156,6 +161,53 @@ public class WatchServiceTest {
     assertEquals(
         Optional.of(FailureReason.SUBMISSION_FAILED), report.finished().get(0).failureReason());
     assertEquals(0, report.stillActive());
+  }
+
+  @Test
+  public void aTemporarilyRefusedSubmissionIsSubmittedAgainOnTheNextPass() throws Exception {
+    WatchService watch = watch(probe("chat", "draft"), "chat", 2);
+    executor.refuseSubmissionsTemporarily(1);
+    source.returns(List.of(checkpoint(100)), List.of());
+    PassReport first = watch.pass();
+    assertEquals(List.of(), steps(first));
+    assertEquals(List.of(), first.finished());
+    assertEquals(1, first.stillActive());
+    assertEquals(1, first.errors().size());
+    String error = first.errors().get(0);
+    assertTrue(error, error.startsWith("job job-1 (target run, step 100, probe chat, attempt 1)"));
+    assertTrue(error, error.contains("the next pass submits it again"));
+    assertTrue(error, error.contains("Unexpected message received"));
+    assertEquals("not retried within the pass", 1, executor.refused());
+    assertEquals(0, executor.submitted().size());
+
+    PassReport second = watch.pass();
+    assertEquals(List.of(), second.errors());
+    assertEquals(List.of(), second.finished());
+    assertEquals(1, second.stillActive());
+    assertEquals(1, executor.submitted().size());
+    assertEquals("job-1", executor.submitted().get(0).jobId());
+    assertEquals(2, executor.submitted().get(0).attempt());
+  }
+
+  @Test
+  public void aSubmissionRefusedOnEveryPassFinishesWhenItsRetriesRunOut() throws Exception {
+    WatchService watch = watch(probe("chat", "draft"), "chat", 2);
+    executor.refuseSubmissionsTemporarily(10);
+    source.returns(List.of(checkpoint(100)), List.of());
+    for (int pass = 1; pass <= 2; pass++) {
+      PassReport report = watch.pass();
+      assertEquals("pass " + pass, 1, report.errors().size());
+      assertEquals("pass " + pass, 1, report.stillActive());
+      assertEquals("one refusal per pass", pass, executor.refused());
+    }
+    PassReport last = watch.pass();
+    assertEquals(List.of(), last.errors());
+    assertEquals(1, last.finished().size());
+    assertEquals(
+        Optional.of(FailureReason.SUBMISSION_UNAVAILABLE), last.finished().get(0).failureReason());
+    assertEquals(3, last.finished().get(0).attempt());
+    assertEquals(0, last.stillActive());
+    assertEquals(0, executor.submitted().size());
   }
 
   @Test

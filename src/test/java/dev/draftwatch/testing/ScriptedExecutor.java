@@ -14,7 +14,8 @@ import java.util.Optional;
 
 /**
  * An executor whose statuses are scripted by the test: each {@code status} call returns the next
- * scripted status, and the last one repeats. {@code submit} can be made to fail.
+ * scripted status, and the last one repeats. {@code submit} can be made to fail, for good or
+ * temporarily.
  */
 public final class ScriptedExecutor implements Executor {
   private final Deque<ExecutorStatus> script = new ArrayDeque<>();
@@ -22,6 +23,8 @@ public final class ScriptedExecutor implements Executor {
   private final List<JobHandle> cancelled = new ArrayList<>();
   private ExecutorStatus last;
   private boolean failSubmit;
+  private int temporaryRefusals;
+  private int refused;
 
   public ScriptedExecutor then(ExecutorStatus status) {
     script.add(status);
@@ -30,6 +33,15 @@ public final class ScriptedExecutor implements Executor {
 
   public ScriptedExecutor failSubmissions() {
     failSubmit = true;
+    return this;
+  }
+
+  /**
+   * Makes the next {@code times} submissions fail as a temporary refusal, the way sbatch does when
+   * the controller is briefly unreachable; later submissions are accepted.
+   */
+  public ScriptedExecutor refuseSubmissionsTemporarily(int times) {
+    temporaryRefusals = times;
     return this;
   }
 
@@ -42,6 +54,11 @@ public final class ScriptedExecutor implements Executor {
   public JobHandle submit(JobSpec spec) {
     if (failSubmit) {
       throw new ExecutorException("scripted submission failure");
+    }
+    if (temporaryRefusals > 0) {
+      temporaryRefusals--;
+      refused++;
+      throw ExecutorException.temporary("scripted: Unexpected message received");
     }
     submitted.add(spec);
     return JobHandle.of(
@@ -70,6 +87,11 @@ public final class ScriptedExecutor implements Executor {
 
   public List<JobSpec> submitted() {
     return List.copyOf(submitted);
+  }
+
+  /** How many submissions were refused temporarily. */
+  public int refused() {
+    return refused;
   }
 
   public List<JobHandle> cancelled() {

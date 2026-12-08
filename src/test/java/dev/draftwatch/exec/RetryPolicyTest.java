@@ -46,7 +46,8 @@ public class RetryPolicyTest {
         EnumSet.of(
             FailureReason.NODE_FAILURE,
             FailureReason.PREEMPTED_NO_REQUEUE,
-            FailureReason.UNEXPECTED_EXIT);
+            FailureReason.UNEXPECTED_EXIT,
+            FailureReason.SUBMISSION_UNAVAILABLE);
     for (FailureReason reason : FailureReason.values()) {
       assertEquals(reason.toString(), retryable.contains(reason), RetryPolicy.isRetryable(reason));
     }

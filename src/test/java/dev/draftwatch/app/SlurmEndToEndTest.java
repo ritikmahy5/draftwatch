@@ -1,6 +1,7 @@
 package dev.draftwatch.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -117,6 +118,58 @@ public class SlurmEndToEndTest {
     slurm.runQueued();
     assertEquals(Cli.EXIT_OK, run(p, "watch", "--once"));
     assertEquals("SUCCEEDED", state(jobs(p).get(0)));
+  }
+
+  // --- a submission sbatch could not take for now is submitted again by the next pass ----------
+
+  private static final String UNEXPECTED_MESSAGE =
+      "sbatch: error: Batch job submission failed: Unexpected message received\n";
+
+  @Test
+  public void aSubmissionSbatchCouldNotTakeIsSubmittedAgainByTheNextPass() throws IOException {
+    Project p = project().maxRetries(2).write();
+    slurm.refuseSubmissions(1, UNEXPECTED_MESSAGE);
+    assertEquals(
+        Cli.EXIT_FAILURE, run(p, "submit", "run", p.checkpoint(100, (byte) 1).toString()));
+    String out = cli.out();
+    assertTrue(out, out.contains("FAILED: probe chat, attempt 1, submission_unavailable"));
+    assertTrue(out, out.contains("Unexpected message received"));
+    assertTrue(out, out.contains("the next 'draftwatch watch --once' or scheduled pass"));
+    assertEquals("FAILED", state(jobs(p).get(0)));
+    assertEquals(List.of(), slurm.jobs());
+
+    assertEquals(cli.err(), Cli.EXIT_OK, run(p, "watch", "--once"));
+    assertEquals("SUBMITTED", state(jobs(p).get(0)));
+    assertEquals(1, slurm.jobs().size());
+    String name = slurm.jobs().get(0).option("job-name");
+    assertTrue(name, name.endsWith("-a2"));
+  }
+
+  @Test
+  public void aWatchPassReportsASubmissionSbatchCouldNotTake() throws IOException {
+    Project p = project().maxRetries(2).write();
+    p.checkpoint(100, (byte) 1);
+    slurm.refuseSubmissions(1, UNEXPECTED_MESSAGE);
+    assertEquals(cli.err(), Cli.EXIT_OK, run(p, "watch", "--once"));
+    assertTrue(cli.out(), cli.out().contains("was not submitted; the next pass submits it again"));
+    assertEquals(List.of(), slurm.jobs());
+    assertEquals(cli.err(), Cli.EXIT_OK, run(p, "watch", "--once"));
+    assertEquals(1, slurm.jobs().size());
+    assertEquals("SUBMITTED", state(jobs(p).get(0)));
+  }
+
+  @Test
+  public void aPermanentRefusalIsNotSubmittedAgain() throws IOException {
+    Project p = project().maxRetries(2).write();
+    slurm.refuseSubmissions(
+        1, "sbatch: error: Batch job submission failed: Invalid partition name specified\n");
+    assertEquals(
+        Cli.EXIT_FAILURE, run(p, "submit", "run", p.checkpoint(100, (byte) 1).toString()));
+    assertTrue(cli.out(), cli.out().contains("FAILED: probe chat, attempt 1, submission_failed"));
+    assertFalse(cli.out(), cli.out().contains("submits job"));
+    assertEquals(cli.err(), Cli.EXIT_OK, run(p, "watch", "--once"));
+    assertEquals(List.of(), slurm.jobs());
+    assertEquals("FAILED", state(jobs(p).get(0)));
   }
 
   // --- a lock whose holder job is gone from squeue is taken over --------------------------------

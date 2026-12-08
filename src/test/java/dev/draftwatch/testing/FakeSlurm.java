@@ -87,10 +87,19 @@ public final class FakeSlurm implements CommandRunner {
   private final List<List<String>> commands = new ArrayList<>();
   private int nextId = 9001;
   private boolean controllerDown;
+  private int refusals;
+  private String refusal = "";
 
   /** Makes squeue and sacct fail as with an unreachable controller, until set back. */
   public FakeSlurm controllerDown(boolean down) {
     controllerDown = down;
+    return this;
+  }
+
+  /** Makes the next {@code times} sbatch calls exit 1 printing {@code stderr}, and queue nothing. */
+  public FakeSlurm refuseSubmissions(int times, String stderr) {
+    refusals = times;
+    refusal = stderr;
     return this;
   }
 
@@ -164,6 +173,10 @@ public final class FakeSlurm implements CommandRunner {
   }
 
   private CommandResult sbatch(List<String> argv, Set<String> unset) {
+    if (refusals > 0) {
+      refusals--;
+      return CommandResult.of(argv, 1, "", refusal);
+    }
     int i = 2; // after "sbatch --parsable"
     List<String> options = new ArrayList<>();
     while (argv.get(i).startsWith("--")) {

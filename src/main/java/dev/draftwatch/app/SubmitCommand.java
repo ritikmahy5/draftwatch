@@ -141,13 +141,21 @@ public final class SubmitCommand implements CliCommand {
     return allSucceeded ? Cli.EXIT_OK : Cli.EXIT_FAILURE;
   }
 
-  /** Reports the Slurm submissions; succeeds if sbatch accepted every job. */
+  /**
+   * Reports the Slurm submissions; succeeds if sbatch accepted every job. A job sbatch was only
+   * briefly unable to take is still retried, by the next {@code watch --once} or scheduled pass.
+   */
   private static int submittedToSlurm(PrintStream out, MeasurementRunner runner, List<Job> jobs) {
     boolean allSubmitted = true;
     for (Job job : jobs) {
       if (job.state() != JobState.SUBMITTED) {
         allSubmitted = false;
         out.println(outcome(runner, job));
+        if (!runner.isDone(job)) {
+          out.println(
+              "  the next 'draftwatch watch --once' or scheduled pass submits job " + job.id()
+                  + " again");
+        }
       }
     }
     if (allSubmitted) {

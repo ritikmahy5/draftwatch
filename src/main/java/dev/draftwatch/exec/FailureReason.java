@@ -4,8 +4,8 @@ import dev.draftwatch.domain.WireNamed;
 
 /**
  * Why a job attempt FAILED (ARCHITECTURE.md, "Job state machine"). Whether a reason is retried is
- * {@link RetryPolicy}'s decision. {@code BACKEND_COUNTERS} and {@code SUBMISSION_FAILED} complete
- * the architecture's list.
+ * {@link RetryPolicy}'s decision. {@code BACKEND_COUNTERS}, {@code SUBMISSION_FAILED}, and
+ * {@code SUBMISSION_UNAVAILABLE} complete the architecture's list.
  */
 public enum FailureReason implements WireNamed {
   /** The node running the job failed. */
@@ -26,8 +26,13 @@ public enum FailureReason implements WireNamed {
   TIMEOUT("timeout"),
   /** Exit 0, but the report broke a contract rule. */
   INVALID_REPORT("invalid_report"),
-  /** The executor refused or could not start the job. */
-  SUBMISSION_FAILED("submission_failed");
+  /** The executor refused or could not start the job, and would refuse it again. */
+  SUBMISSION_FAILED("submission_failed"),
+  /**
+   * The executor was briefly unable to take the job, for example sbatch's "Unexpected message
+   * received"; the same submission can succeed later.
+   */
+  SUBMISSION_UNAVAILABLE("submission_unavailable");
 
   private final String wireName;
 

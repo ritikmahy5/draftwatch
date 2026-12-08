@@ -272,7 +272,9 @@ scripts/demo.sh                                          # the primary use case 
   stopping, and to alert when it stops.
 - **Four measurements were never taken.** Slurm refused four submissions ("Unexpected message
   received"); they were alerted but not resubmitted. The scoring tool lists them and scores
-  without them.
+  without them. Such a refusal is now retried: the next `watch` pass submits the job again, up to
+  `max_retries` (ARCHITECTURE.md, "Job state machine"). The four measurements themselves have not
+  been taken again.
 - **B0's intervals are too narrow at small probe sizes:** they cover the reference value 92.0% to
   93.2% of the time at 25 prompts, against an expected 95.3%.
 - **Not yet tested on GPUs or over long periods:** adapter checkpoints, repeated measurements of

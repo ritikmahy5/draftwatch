@@ -5,14 +5,16 @@ import java.util.Set;
 
 /**
  * Decides whether a FAILED job may go back to CREATED. Only failures that a second attempt could
- * survive are retried; a job is attempted at most {@code 1 + max_retries} times.
+ * survive are retried, including a submission the executor was only briefly unable to take; a job
+ * is attempted at most {@code 1 + max_retries} times.
  */
 public final class RetryPolicy {
   private static final Set<FailureReason> RETRYABLE =
       EnumSet.of(
           FailureReason.NODE_FAILURE,
           FailureReason.PREEMPTED_NO_REQUEUE,
-          FailureReason.UNEXPECTED_EXIT);
+          FailureReason.UNEXPECTED_EXIT,
+          FailureReason.SUBMISSION_UNAVAILABLE);
 
   private final int maxRetries;
 

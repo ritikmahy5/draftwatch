@@ -150,11 +150,21 @@ Engine states (named to avoid confusion with Slurm's own `PENDING`):
 | FAILED | CREATED | retry: `RetryPolicy` allows it and retries so far (attempt − 1) < `max_retries` |
 
 Every other transition throws `IllegalJobTransitionException`. Each FAILED state carries a
-`FailureReason`; `RetryPolicy` retries only `NODE_FAILURE`, `PREEMPTED_NO_REQUEUE`, and
-`UNEXPECTED_EXIT`. It never retries `BAD_ARGUMENTS`, `MODEL_LOAD`, `OUT_OF_MEMORY`,
-`BACKEND_COUNTERS` (exit 5), `TIMEOUT`, `INVALID_REPORT`, or `SUBMISSION_FAILED`, since the same
-inputs would fail the same way. A job is attempted at most
+`FailureReason`; `RetryPolicy` retries only `NODE_FAILURE`, `PREEMPTED_NO_REQUEUE`,
+`UNEXPECTED_EXIT`, and `SUBMISSION_UNAVAILABLE`. It never retries `BAD_ARGUMENTS`, `MODEL_LOAD`,
+`OUT_OF_MEMORY`, `BACKEND_COUNTERS` (exit 5), `TIMEOUT`, `INVALID_REPORT`, or `SUBMISSION_FAILED`,
+since the same inputs would fail the same way. A job is attempted at most
 `1 + max_retries` times; every attempt keeps its own run directory.
+
+A refused submission is `SUBMISSION_UNAVAILABLE` when the executor reports the refusal as
+temporary (`ExecutorException.isTemporary()`), and `SUBMISSION_FAILED` otherwise. `SlurmCli`
+reports sbatch's refusal as temporary when its message names one of Slurm's communication or
+rate-limit errors (`SlurmCli.TEMPORARY_SBATCH_ERRORS`, for example "Unexpected message
+received"); an invalid partition, account, or QOS limit is not temporary. `watch` does not retry a
+temporarily refused submission in the same pass: it reports it as an error, and the next pass
+submits it again, so a short outage of the controller uses one retry per pass rather than all of
+them at once. `submit` with the Slurm executor prints that the next pass submits the job again,
+and still exits 1.
 
 ### Slurm state mapping
 

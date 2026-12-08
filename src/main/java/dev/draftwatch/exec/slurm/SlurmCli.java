@@ -38,6 +38,26 @@ public final class SlurmCli {
   /** Variables that would change the output format of squeue; removed for every query. */
   static final Set<String> FORMAT_VARIABLES = Set.of("SQUEUE_FORMAT", "SQUEUE_FORMAT2");
 
+  /**
+   * Fragments of sbatch's error messages that mean the controller was briefly unable to take the
+   * job, so the same submission can succeed later. They come from Slurm's error table
+   * ({@code src/common/slurm_errno.c}): the first was seen on Explorer during the full runs; the
+   * others are the communication, timeout, and rate-limit errors of the same kind. Anything
+   * else, such as an invalid partition or option, fails the same way every time.
+   */
+  public static final List<String> TEMPORARY_SBATCH_ERRORS =
+      List.of(
+          "Unexpected message received", // SLURM_UNEXPECTED_MSG_ERROR
+          "Unable to contact slurm controller", // SLURMCTLD_COMMUNICATIONS_*_ERROR
+          "Socket timed out on send/recv operation", // SLURM_PROTOCOL_SOCKET_IMPL_TIMEOUT
+          "Zero Bytes were transmitted or received", // SLURM_PROTOCOL_SOCKET_ZERO_BYTES_SENT
+          "Communication connection failure", // SLURM_COMMUNICATIONS_CONNECTION_ERROR
+          "Message send failure", // SLURM_COMMUNICATIONS_SEND_ERROR
+          "Message receive failure", // SLURM_COMMUNICATIONS_RECEIVE_ERROR
+          "Connection timed out", // SLURM_COMMUNICATIONS_{CONNECT,WRITE,READ}_TIMEOUT
+          "Rate limit exceeded", // SLURMCTLD_COMMUNICATIONS_BACKOFF and _HARD_DROP
+          "Resource temporarily unavailable"); // EAGAIN
+
   private static final Map<String, String> QUERY_ENVIRONMENT =
       Map.of("SLURM_TIME_FORMAT", TIME_FORMAT);
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern(
@@ -112,13 +132,18 @@ public final class SlurmCli {
    * Submits {@code script} with {@code options} and passes it {@code args}.
    *
    * @param unset environment variables removed for this submission only
-   * @throws ExecutorException if sbatch fails or does not print a job id
+   * @throws ExecutorException if sbatch fails or does not print a job id; it is
+   *     {@linkplain ExecutorException#isTemporary() temporary} when sbatch's error is one of
+   *     {@link #TEMPORARY_SBATCH_ERRORS}
    */
   public SlurmJobId submit(
       List<String> options, Path script, List<String> args, Set<String> unset) {
     CommandResult r = runner.run(sbatchArgv(options, script, args), Map.of(), unset);
     if (r.exitCode() != 0) {
-      throw new ExecutorException("sbatch refused the job: " + r.describe());
+      String message = "sbatch refused the job: " + r.describe();
+      throw isTemporaryRefusal(r.stderr())
+          ? ExecutorException.temporary(message)
+          : new ExecutorException(message);
     }
     String printed = r.stdout().trim();
     try {
@@ -219,6 +244,16 @@ public final class SlurmCli {
   }
 
   // --- parsing -----------------------------------------------------------------------------
+
+  /** True if sbatch's {@code stderr} holds one of {@link #TEMPORARY_SBATCH_ERRORS}. */
+  static boolean isTemporaryRefusal(String stderr) {
+    for (String fragment : TEMPORARY_SBATCH_ERRORS) {
+      if (stderr.contains(fragment)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   private static List<QueueEntry> queueEntries(CommandResult r) {
     List<QueueEntry> out = new ArrayList<>();
