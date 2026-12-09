@@ -194,7 +194,7 @@ The proposal's objective 7 (validation on real runs, Section 11's timeline) is t
 | Detector calibration (tuned defaults) | Not started | Scoring output is its input |
 | Retraining loop with a real draft-training script | Partial | `action/RetrainDraftAction`, tested end to end with a fake script |
 | Multi-day scheduled run with injected failures | Partial | The full runs' scheduled watch ran for about five days, but needed restarting (see Known Issues); no failures were injected |
-| Performance of fingerprinting large checkpoints | Partial | `./gradlew benchFingerprint` (`src/bench/`). On a local NVMe SSD, a 40 GiB checkpoint of 8 files took 0.26 s sampled (64 MiB read), 43 to 45 s full, and under 1 ms from the cache; not yet measured on Explorer's file system |
+| Performance of fingerprinting large checkpoints | Complete | `./gradlew benchFingerprint` (`src/bench/`), on a synthetic 40 GiB checkpoint of 8 files. On a local NVMe SSD: 0.26 s sampled (64 MiB read), 43 to 45 s full, and under 1 ms from the cache. On Explorer's `/scratch`, in a job on a node that had not written the files: 0.98 s sampled (0.23 s on later runs), 245 s full (142 to 145 s on later runs, about 285 MiB/s), and 1 to 2 ms from the cache |
 
 ## Scope and Design Changes Since Phase 1
 
