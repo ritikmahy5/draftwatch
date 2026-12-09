@@ -139,9 +139,13 @@ environment with vLLM 0.31.0 (`docs/MEASUREMENT_CONTRACT.md`, "Reference backend
   A looping `watch` is refused, because login nodes are not for long-running processes.
 - **GPU model:** name it in the job's resources, for example `gres: "gpu:h200:1"`. Results from
   different GPU models are not compared.
-- **On Northeastern's Explorer:** set `JAVA_HOME` to the `OpenJDK/22.0.2` module (`/usr/bin/java`
-  is Java 8), run one-off commands in a job (`sbatch --wrap '<command>'`), use vLLM's `+cu129`
-  wheel, and keep environments and models in `/scratch`.
+- **On Northeastern's Explorer:** `/usr/bin/java` is Java 8, and the only JDK module left
+  (`OpenJDK/27.0.1.1`, December 2026) is too new for Gradle 8.14, so install a JDK 11 (for example
+  Temurin) under your home directory and set `JAVA_HOME` to it. Build in a job, not on a login node.
+  Compute nodes reach the internet only through the proxy in `$https_proxy`, which Java ignores:
+  copy its host and port into `~/.gradle/gradle.properties` as `systemProp.https.proxyHost` and
+  `systemProp.https.proxyPort`. Run one-off commands in a job (`sbatch --wrap '<command>'`), use
+  vLLM's `+cu129` wheel, and keep environments and models in `/scratch`.
 
 **Re-scoring the evaluation** from the committed results (about 90 seconds, no GPU):
 
