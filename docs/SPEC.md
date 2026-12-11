@@ -54,7 +54,9 @@ with a draft model, and who train on a shared cluster (Slurm) or a single GPU ma
   For an adapter checkpoint, the fingerprint also covers the base model's weights, so the same
   adapter on a different base model is a different checkpoint.
 - Manual submission: `draftwatch submit <target> <checkpoint-path>` runs the same
-  completion, step, and fingerprint logic.
+  completion, step, and fingerprint logic. It measures with every probe of the target, or,
+  with `--probe <id>` (repeatable), only with the probes named, so one missing measurement
+  can be taken again without measuring the other probes again.
 
 ### F2 — Trigger rules
 Decide whether a discovered checkpoint gets measured for a given probe. Each rule returns
@@ -82,7 +84,10 @@ re-measures final checkpoints forever.
   slurm`, looping `watch` is refused, because cluster login nodes are not for long-running processes
   (Explorer's policy: do not run jobs on login nodes). Instead, `draftwatch schedule` submits a
   small CPU-only Slurm job that runs `watch --once` and then resubmits itself with
-  `--begin=now+<interval>` (default 15 minutes). A one-off `watch --once` from a login node is
+  `--begin=now+<interval>` (default 15 minutes). If sbatch refuses the resubmission, the job
+  retries it after 30 s, 1, 2, and 4 minutes; only if every attempt is refused does the
+  schedule stop, and the pass that runs next raises one `SCHEDULE STOPPED` alert (F6). A
+  one-off `watch --once` from a login node is
   allowed because it only fingerprints sampled blocks and submits jobs. On Explorer, processes on
   login nodes have been killed, so `schedule` is the way to run there, and one-off commands run best
   in a job (`sbatch --wrap`).
@@ -134,6 +139,7 @@ partition with several GPU models, name the model in the job's resources (for ex
 - Besides detection errors and regressions, a measurement that fails for good is alerted: its
   job is FAILED and no retry is left, including a submission the executor refused. Its
   checkpoint has no result for that probe until `draftwatch submit` measures it again.
+- A scheduled watch that stops (F3) is alerted once per stop.
 - Actions on regression (optional, per target): `notify`; `retrain_draft` submits a
   user-configured training command through the same executor abstraction, at most once per
   target and draft version, with the regression's context in `DRAFTWATCH_*` environment
@@ -151,17 +157,17 @@ partition with several GPU models, name the model in the job's resources (for ex
 ## CLI
 
 ```
-draftwatch init                              create draftwatch.yaml template + state directory
-draftwatch validate                          validate config, print resolved probes and trigger chains
-draftwatch watch [--once] [--interval 60s]   discover → trigger → submit → poll → detect
-draftwatch submit <target> <ckpt>            queue measurements for one checkpoint
-draftwatch schedule [--interval 15m]         Slurm only: self-resubmitting watch --once job
-draftwatch unschedule                        cancel the scheduled watch job
-draftwatch status                            non-terminal and recently failed jobs
-draftwatch history <target> --probe <id>     results in step order
-draftwatch diff <ckptA> <ckptB> --probe <id> compare two measurements with provenance
-draftwatch report [--out report.html]        static HTML report
-draftwatch baseline <target> [<ckpt>]        set or show the baseline checkpoint
+draftwatch init                                   create draftwatch.yaml template + state directory
+draftwatch validate                               validate config, print resolved probes and trigger chains
+draftwatch watch [--once] [--interval 60s]        discover → trigger → submit → poll → detect
+draftwatch submit <target> <ckpt> [--probe <id>]  queue measurements for one checkpoint
+draftwatch schedule [--interval 15m]              Slurm only: self-resubmitting watch --once job
+draftwatch unschedule                             cancel the scheduled watch job
+draftwatch status                                 non-terminal and recently failed jobs
+draftwatch history <target> --probe <id>          results in step order
+draftwatch diff <ckptA> <ckptB> --probe <id>      compare two measurements with provenance
+draftwatch report [--out report.html]             static HTML report
+draftwatch baseline <target> [<ckpt>]             set or show the baseline checkpoint
 ```
 
 ## Configuration (`draftwatch.yaml`)

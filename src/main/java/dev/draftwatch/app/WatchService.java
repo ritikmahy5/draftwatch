@@ -14,6 +14,7 @@ import dev.draftwatch.domain.Probe;
 import dev.draftwatch.domain.ResolvedProbe;
 import dev.draftwatch.exec.ExecutorException;
 import dev.draftwatch.exec.Job;
+import dev.draftwatch.exec.JobState;
 import dev.draftwatch.fingerprint.FingerprintException;
 import dev.draftwatch.harness.ProbeResolver;
 import dev.draftwatch.harness.PromptSetException;
@@ -23,10 +24,12 @@ import dev.draftwatch.trigger.History;
 import dev.draftwatch.trigger.TriggerChain;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 
@@ -42,6 +45,10 @@ import java.util.function.Function;
  *   <li>Every unfinished job is advanced once: polled, its result stored and detected, or
  *       retried. A job the executor cannot be asked about is reported and left as it was.
  * </ol>
+ *
+ * <p>A submission the executor was only briefly unable to take (SUBMISSION_UNAVAILABLE) is
+ * reported as an error and submitted again on the next pass, not moments later in this one, so
+ * a short outage of the scheduler does not use up the job's retries at once.
  */
 public final class WatchService {
   private final DraftwatchConfig config;
@@ -89,8 +96,9 @@ public final class WatchService {
     List<PassReport.Submitted> submitted = new ArrayList<>();
     List<Job> finished = new ArrayList<>();
     Map<String, Integer> notMeasured = new TreeMap<>();
+    Set<String> refusedThisPass = new HashSet<>();
     for (TargetConfig target : config.targets()) {
-      measureBaseline(target, probes, baselineSubmitted, finished, errors);
+      measureBaseline(target, probes, baselineSubmitted, finished, errors, refusedThisPass);
       Discovery discovery = sources.apply(target).poll();
       skipped.addAll(discovery.skipped());
       TriggerChain chain = chains.apply(target);
@@ -105,6 +113,8 @@ public final class WatchService {
             Job job = runner.submit(runner.create(checkpoint, probe));
             if (runner.isDone(job)) {
               finished.add(job); // refused by the executor: it never ran
+            } else if (job.state() == JobState.FAILED) {
+              refusedForNow(job, errors, refusedThisPass);
             } else {
               submitted.add(
                   new PassReport.Submitted(
@@ -121,6 +131,10 @@ public final class WatchService {
       if (runner.isDone(job)) {
         continue;
       }
+      if (refusedThisPass.contains(job.id())) {
+        active++; // refused moments ago: the next pass submits it again
+        continue;
+      }
       Job next;
       try {
         next = runner.advance(job);
@@ -132,6 +146,9 @@ public final class WatchService {
       if (runner.isDone(next)) {
         finished.add(next);
       } else {
+        if (next.state() == JobState.FAILED) {
+          refusedForNow(next, errors, refusedThisPass); // its retry was refused for now, too
+        }
         active++;
       }
     }
@@ -144,6 +161,19 @@ public final class WatchService {
         notMeasured,
         finished,
         active);
+  }
+
+  /**
+   * Reports a job whose submission the executor was briefly unable to take; it stays FAILED with
+   * a retry left, and the next pass submits it again.
+   */
+  private static void refusedForNow(Job job, List<String> errors, Set<String> refusedThisPass) {
+    refusedThisPass.add(job.id());
+    errors.add(
+        "job " + job.id() + " (target " + job.spec().checkpoint().targetName() + ", step "
+            + job.spec().checkpoint().step() + ", probe " + job.spec().probe().probe().id()
+            + ", attempt " + job.attempt() + ") was not submitted; the next pass submits it"
+            + " again: " + job.lastChange().cause());
   }
 
   private Map<String, ResolvedProbe> resolveProbes(List<String> errors) {
@@ -163,7 +193,8 @@ public final class WatchService {
       Map<String, ResolvedProbe> probes,
       List<Job> submitted,
       List<Job> finished,
-      List<String> errors) {
+      List<String> errors,
+      Set<String> refusedThisPass) {
     Baseline baseline = baselines.get(target.name()).orElse(null);
     if (baseline == null) {
       return; // the first measured checkpoint becomes the baseline
@@ -195,7 +226,13 @@ public final class WatchService {
         }
       }
       Job job = runner.submit(runner.create(checkpoint, probe));
-      (runner.isDone(job) ? finished : submitted).add(job);
+      if (runner.isDone(job)) {
+        finished.add(job);
+      } else if (job.state() == JobState.FAILED) {
+        refusedForNow(job, errors, refusedThisPass);
+      } else {
+        submitted.add(job);
+      }
     }
   }
 }

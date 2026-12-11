@@ -61,7 +61,11 @@ draftwatch/
                    the evaluation's scoring tool (its own Gradle source set, which depends on the
                    engine and never the other way round): archive export, ground truth, probe
                    subsets, replay through the engine's detectors, metrics, and traced output
+  src/bench/java/dev/draftwatch/bench/
+                   the fingerprinting benchmark (its own source set too; ./gradlew
+                   benchFingerprint): sampled, full, and cached timings per directory
   src/test/java/dev/draftwatch/   JUnit tests, one package per main package, plus scoring/
+                                  and bench/
   src/test/resources/fixtures/    report and Slurm fixtures (synthetic_* invented, real_* recorded)
   python/          the reference vLLM harness (measure_acceptance.py) and its unit tests
   evaluation/      the evaluation's tooling: probe and training-data builders, training, pilot
@@ -135,9 +139,13 @@ environment with vLLM 0.31.0 (`docs/MEASUREMENT_CONTRACT.md`, "Reference backend
   A looping `watch` is refused, because login nodes are not for long-running processes.
 - **GPU model:** name it in the job's resources, for example `gres: "gpu:h200:1"`. Results from
   different GPU models are not compared.
-- **On Northeastern's Explorer:** set `JAVA_HOME` to the `OpenJDK/22.0.2` module (`/usr/bin/java`
-  is Java 8), run one-off commands in a job (`sbatch --wrap '<command>'`), use vLLM's `+cu129`
-  wheel, and keep environments and models in `/scratch`.
+- **On Northeastern's Explorer:** `/usr/bin/java` is Java 8, and the only JDK module left
+  (`OpenJDK/27.0.1.1`, December 2026) is too new for Gradle 8.14, so install a JDK 11 (for example
+  Temurin) under your home directory and set `JAVA_HOME` to it. Build in a job, not on a login node.
+  Compute nodes reach the internet only through the proxy in `$https_proxy`, which Java ignores:
+  copy its host and port into `~/.gradle/gradle.properties` as `systemProp.https.proxyHost` and
+  `systemProp.https.proxyPort`. Run one-off commands in a job (`sbatch --wrap '<command>'`), use
+  vLLM's `+cu129` wheel, and keep environments and models in `/scratch`.
 
 **Re-scoring the evaluation** from the committed results (about 90 seconds, no GPU):
 
@@ -186,7 +194,7 @@ The proposal's objective 7 (validation on real runs, Section 11's timeline) is t
 | Detector calibration (tuned defaults) | Not started | Scoring output is its input |
 | Retraining loop with a real draft-training script | Partial | `action/RetrainDraftAction`, tested end to end with a fake script |
 | Multi-day scheduled run with injected failures | Partial | The full runs' scheduled watch ran for about five days, but needed restarting (see Known Issues); no failures were injected |
-| Performance of fingerprinting large checkpoints | Not started | |
+| Performance of fingerprinting large checkpoints | Complete | `./gradlew benchFingerprint` (`src/bench/`), on a synthetic 40 GiB checkpoint of 8 files. On a local NVMe SSD: 0.26 s sampled (64 MiB read), 43 to 45 s full, and under 1 ms from the cache. On Explorer's `/scratch`, in a job on a node that had not written the files: 0.98 s sampled (0.23 s on later runs), 245 s full (142 to 145 s on later runs, about 285 MiB/s), and 1 to 2 ms from the cache |
 
 ## Scope and Design Changes Since Phase 1
 
@@ -226,7 +234,7 @@ Each pattern is justified in its class's Javadoc; `docs/ARCHITECTURE.md` has the
 
 ## Testing
 
-- **Unit tests:** JUnit 4.13.2, 674 Java tests in 83 classes, one test package per main package.
+- **Unit tests:** JUnit 4.13.2, 697 Java tests in 84 classes, one test package per main package.
   They cover every detector, trigger rule, job state transition, configuration rule, estimator,
   and report rule, and every scoring metric. Statistical code uses seeded random number
   generators and the tests assert exact values. The paired bootstrap is cross-checked against an
@@ -235,7 +243,7 @@ Each pattern is justified in its class's Javadoc; `docs/ARCHITECTURE.md` has the
   breaks exactly that rule. The Slurm executor is tested against `squeue` and `sacct` output
   recorded on Explorer. `StateLockTest` checks that racing processes see exactly one lock holder,
   and that a lock is taken over only when its holder is provably gone.
-- **End-to-end tests:** 34 tests run the real command line or the scoring tool in temporary
+- **End-to-end tests:** 39 tests run the real command line or the scoring tool in temporary
   directories:
   - `WatchEndToEndTest`: checkpoints appearing over time are measured exactly as the trigger rules
     allow, and two concurrent watch processes never both submit;
@@ -266,13 +274,17 @@ scripts/demo.sh                                          # the primary use case 
 - **SmolLM2's planted regression did not happen,** and its control run regressed on code from
   step 200. On SmolLM2 the detectors can be scored for false alarms and, on code, for detection
   on the trunk's checkpoints, but not for detection delay.
-- **A refused resubmission stops the scheduled watch.** During the full runs, Slurm refused the
-  schedule's own resubmission 13 times ("Unexpected message received"), and each time the
-  schedule had to be started again. The fix is to retry the resubmission with a backoff before
-  stopping, and to alert when it stops.
+- **A refused resubmission stopped the scheduled watch.** During the full runs, Slurm refused
+  the schedule's own resubmission 13 times ("Unexpected message received"), and each time the
+  schedule had to be started again. The schedule now retries a refused resubmission after 30 s,
+  1, 2, and 4 minutes before it stops, and a stop raises a `SCHEDULE STOPPED` alert; neither has
+  run on Explorer yet.
 - **Four measurements were never taken.** Slurm refused four submissions ("Unexpected message
   received"); they were alerted but not resubmitted. The scoring tool lists them and scores
-  without them.
+  without them. Such a refusal is now retried: the next `watch` pass submits the job again, up to
+  `max_retries` (ARCHITECTURE.md, "Job state machine"). The four measurements themselves have not
+  been taken again; `draftwatch submit <target> <ckpt> --probe <id>` takes one without measuring
+  the target's other probes again.
 - **B0's intervals are too narrow at small probe sizes:** they cover the reference value 92.0% to
   93.2% of the time at 25 prompts, against an expected 95.3%.
 - **Not yet tested on GPUs or over long periods:** adapter checkpoints, repeated measurements of

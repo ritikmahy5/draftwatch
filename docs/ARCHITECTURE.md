@@ -47,10 +47,11 @@ CheckpointSource ─discovers─▶ CheckpointDiscovered
   JobPoller ─────────────────▶ JobStateChanged … SUCCEEDED | FAILED | CANCELLED
   ReportParser ──────────────▶ MeasurementStored (Measurement + Provenance in ResultRepository)
   MeasurementRunner ─────────▶ MeasurementFailed (a job FAILED with no retry left)
+  WatchCommand ──────────────▶ ScheduleStopped (the scheduled watch could not resubmit)
   DetectionService ──────────▶ RegressionDetected | DetectionOk | DetectionError
                                | DetectionInsufficientData | DetectionDeferred | BaselinePinned
-  detections.log subscribes to every DetectionEvent; notifiers to DetectionError and
-  MeasurementFailed;
+  detections.log subscribes to every DetectionEvent; notifiers to DetectionError,
+  MeasurementFailed, and ScheduleStopped;
   each target's on_regression actions to its RegressionDetected
 ```
 
@@ -150,11 +151,21 @@ Engine states (named to avoid confusion with Slurm's own `PENDING`):
 | FAILED | CREATED | retry: `RetryPolicy` allows it and retries so far (attempt − 1) < `max_retries` |
 
 Every other transition throws `IllegalJobTransitionException`. Each FAILED state carries a
-`FailureReason`; `RetryPolicy` retries only `NODE_FAILURE`, `PREEMPTED_NO_REQUEUE`, and
-`UNEXPECTED_EXIT`. It never retries `BAD_ARGUMENTS`, `MODEL_LOAD`, `OUT_OF_MEMORY`,
-`BACKEND_COUNTERS` (exit 5), `TIMEOUT`, `INVALID_REPORT`, or `SUBMISSION_FAILED`, since the same
-inputs would fail the same way. A job is attempted at most
+`FailureReason`; `RetryPolicy` retries only `NODE_FAILURE`, `PREEMPTED_NO_REQUEUE`,
+`UNEXPECTED_EXIT`, and `SUBMISSION_UNAVAILABLE`. It never retries `BAD_ARGUMENTS`, `MODEL_LOAD`,
+`OUT_OF_MEMORY`, `BACKEND_COUNTERS` (exit 5), `TIMEOUT`, `INVALID_REPORT`, or `SUBMISSION_FAILED`,
+since the same inputs would fail the same way. A job is attempted at most
 `1 + max_retries` times; every attempt keeps its own run directory.
+
+A refused submission is `SUBMISSION_UNAVAILABLE` when the executor reports the refusal as
+temporary (`ExecutorException.isTemporary()`), and `SUBMISSION_FAILED` otherwise. `SlurmCli`
+reports sbatch's refusal as temporary when its message names one of Slurm's communication or
+rate-limit errors (`SlurmCli.TEMPORARY_SBATCH_ERRORS`, for example "Unexpected message
+received"); an invalid partition, account, or QOS limit is not temporary. `watch` does not retry a
+temporarily refused submission in the same pass: it reports it as an error, and the next pass
+submits it again, so a short outage of the controller uses one retry per pass rather than all of
+them at once. `submit` with the Slurm executor prints that the next pass submits the job again,
+and still exits 1.
 
 ### Slurm state mapping
 
@@ -219,7 +230,8 @@ the page cannot show an untraced number. One series per comparability key.
   retrain/requests/<target>__<draft-id>__<draft-fingerprint>.json
                                            one submitted retrain per draft version
   schedule/watch.sbatch, active, job_id,   the self-resubmitting watch job: its script, token,
-           watch.log, stopped              latest job id, log, and a failed resubmission
+           watch.log, stopped,             latest job id, log, when every resubmission attempt
+           stop_alerted                    failed, and which stop has been alerted
 ```
 
 Writes are atomic: write a temp file in the same directory, then rename. Results are
@@ -251,4 +263,8 @@ v1 is single-process per state directory (enforced by StateLock). One `watch` pa
 poll sources → evaluate triggers → submit → poll jobs → handle completions. The local
 executor may repeat passes in a loop; the slurm executor runs one pass per scheduled job
 (SPEC.md F3). The scheduled job's script resubmits itself before it runs `watch --once`, so a
-failed pass never ends the schedule.
+failed pass never ends the schedule. A refused resubmission is retried after 30 s, 1, 2, and
+4 minutes (`Schedule.RESUBMIT_RETRY_DELAYS`), checking the token before each retry so that
+`unschedule` still ends the chain; only if every attempt is refused does the script write
+`schedule/stopped`. It then runs the pass anyway, and that pass publishes one
+`ScheduleStopped` alert, recording the stop it alerted in `schedule/stop_alerted`.

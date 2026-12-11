@@ -1,6 +1,7 @@
 package dev.draftwatch.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import dev.draftwatch.domain.Measurement;
@@ -170,6 +171,40 @@ public class MeasurementRunnerTest {
     assertEquals(1, failed.size());
     assertEquals(job, failed.get(0).job());
     assertEquals(Optional.of(FailureReason.SUBMISSION_FAILED), failed.get(0).job().failureReason());
+  }
+
+  // --- a temporary refusal (the controller was briefly unreachable) is retried ----------------
+
+  @Test
+  public void temporarilyRefusedSubmissionIsRetryableAndNotYetReported() throws Exception {
+    ScriptedExecutor executor = new ScriptedExecutor().refuseSubmissionsTemporarily(1);
+    MeasurementRunner runner = runner(executor, 2, Map.of());
+    Job job = runner.submit(runner.create(scenario.checkpoint(), scenario.probe()));
+    assertEquals(JobState.FAILED, job.state());
+    assertEquals(Optional.of(FailureReason.SUBMISSION_UNAVAILABLE), job.failureReason());
+    assertTrue(job.lastChange().cause(), job.lastChange().cause().contains("Unexpected message"));
+    assertFalse(runner.isDone(job));
+    assertTrue(failed.isEmpty());
+
+    Job retried = runner.advance(job);
+    assertEquals(JobState.SUBMITTED, retried.state());
+    assertEquals(2, retried.attempt());
+    assertEquals(1, executor.submitted().size());
+    assertEquals(2, executor.submitted().get(0).attempt());
+    assertTrue(failed.isEmpty());
+  }
+
+  @Test
+  public void temporaryRefusalsAreReportedOnlyWhenRetriesRunOut() throws Exception {
+    ScriptedExecutor executor = new ScriptedExecutor().refuseSubmissionsTemporarily(10);
+    Job job = run(runner(executor, 2, Map.of()));
+    assertEquals(JobState.FAILED, job.state());
+    assertEquals(Optional.of(FailureReason.SUBMISSION_UNAVAILABLE), job.failureReason());
+    assertEquals("1 attempt + 2 retries", 3, job.attempt());
+    assertEquals(3, executor.refused());
+    assertTrue(executor.submitted().isEmpty());
+    assertEquals(1, failed.size());
+    assertEquals(job, failed.get(0).job());
   }
 
   @Test

@@ -1,15 +1,18 @@
 package dev.draftwatch.exec.slurm;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import dev.draftwatch.exec.ExecutorException;
 import dev.draftwatch.testing.ReplayCommandRunner;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import org.junit.Test;
 
 /** Parsing of squeue and sacct output, and what is refused as unexpected. */
@@ -25,6 +28,20 @@ public class SlurmCliTest {
 
   private void sacctPrints(String stdout) {
     commands.observe(List.of(CommandResult.of(SlurmCli.sacctArgv(JOB), 0, stdout, "")));
+  }
+
+  private static final Path SCRIPT = Path.of("/state/raw/j/attempt-1/job.sbatch");
+
+  private ExecutorException sbatchFails(String stderr) {
+    List<String> argv = SlurmCli.sbatchArgv(List.of("--job-name=j"), SCRIPT, List.of("h"));
+    commands.observe(List.of(CommandResult.of(argv, 1, "", stderr)));
+    try {
+      cli.submit(List.of("--job-name=j"), SCRIPT, List.of("h"), Set.of());
+      throw new AssertionError("expected sbatch to be refused");
+    } catch (ExecutorException e) {
+      assertTrue(e.getMessage(), e.getMessage().startsWith("sbatch refused the job: "));
+      return e;
+    }
   }
 
   private static void assertRefused(Runnable call, String fragment) {
@@ -113,5 +130,45 @@ public class SlurmCliTest {
                 SlurmCli.scancelArgv(JOB), 1, "", "scancel: error: Kill job error\n")));
     assertRefused(() -> cli.accounting(JOB), "Problem talking to the database");
     assertRefused(() -> cli.cancel(JOB), "cannot cancel Slurm job 4242");
+  }
+
+  @Test
+  public void aControllerThatIsBrieflyUnreachableIsATemporaryRefusal() {
+    String failed = "sbatch: error: Batch job submission failed: ";
+    String[] stderr = {
+      failed + "Unexpected message received\n",
+      failed + "Unable to contact slurm controller (connect failure)\n",
+      failed + "Socket timed out on send/recv operation\n",
+      failed + "Rate limit exceeded, please retry momentarily\n",
+      failed + "Resource temporarily unavailable\n"
+    };
+    for (String s : stderr) {
+      ExecutorException e = sbatchFails(s);
+      assertTrue(s, e.isTemporary());
+      assertTrue(e.getMessage(), e.getMessage().contains(s.trim()));
+    }
+  }
+
+  @Test
+  public void aRequestTheControllerRejectsIsNotATemporaryRefusal() {
+    String failed = "sbatch: error: Batch job submission failed: ";
+    String[] stderr = {
+      failed + "Invalid partition name specified\n",
+      failed + "Invalid account or account/partition combination specified\n",
+      failed + "Job violates accounting/QOS policy (job submit limit, user's size and/or time"
+          + " limits)\n",
+      ""
+    };
+    for (String s : stderr) {
+      assertFalse(s, sbatchFails(s).isTemporary());
+    }
+  }
+
+  @Test
+  public void everyTemporaryFragmentIsRecognisedOnItsOwn() {
+    for (String fragment : SlurmCli.TEMPORARY_SBATCH_ERRORS) {
+      assertTrue(fragment, SlurmCli.isTemporaryRefusal("sbatch: error: " + fragment + "\n"));
+    }
+    assertFalse(SlurmCli.isTemporaryRefusal(""));
   }
 }

@@ -37,9 +37,16 @@ val scoring: SourceSet by sourceSets.creating {
   runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().runtimeClasspath
 }
 
+// The fingerprinting benchmark (README, "Feature Status"): like the scoring tool, its own source
+// set, which depends on main and never the other way round. Its tests run in the main test task.
+val bench: SourceSet by sourceSets.creating {
+  compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+  runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().runtimeClasspath
+}
+
 sourceSets.test {
-  compileClasspath += scoring.output
-  runtimeClasspath += scoring.output
+  compileClasspath += scoring.output + bench.output
+  runtimeClasspath += scoring.output + bench.output
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -98,4 +105,15 @@ tasks.register<JavaExec>("score") {
     systemProperty("draftwatch.commit", commit.get())
     systemProperty("draftwatch.dirty", dirty.get())
   }
+}
+
+// Times fingerprinting of checkpoint directories, for example on the cluster's file system:
+// ./gradlew benchFingerprint --args="--repeat 3 /scratch/.../checkpoint-500"
+tasks.register<JavaExec>("benchFingerprint") {
+  description = "Times sampled, full, and cached fingerprinting of checkpoint directories."
+  group = "verification"
+  mainClass.set("dev.draftwatch.bench.FingerprintBenchmark")
+  classpath = bench.runtimeClasspath
+  workingDir = projectDir
+  javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
 }

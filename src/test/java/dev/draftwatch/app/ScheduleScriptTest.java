@@ -33,6 +33,9 @@ public class ScheduleScriptTest {
 
   private static final String TOKEN = "0123456789abcdef0123456789abcdef";
 
+  /** Short waits, so a schedule that stops still stops within the test's time limit. */
+  private static final List<Duration> RETRY_DELAYS = List.of(Duration.ZERO, Duration.ofSeconds(1));
+
   private Path log;
   private Path bin;
   private Schedule schedule;
@@ -51,7 +54,14 @@ public class ScheduleScriptTest {
             + "{ echo sbatch; for a in \"$@\"; do echo \"  $a\"; done;"
             + " echo \"  SBATCH_GRES=${SBATCH_GRES-unset}\"; } >> \"$FAKE_LOG\"\n"
             + "if [ -n \"$FAKE_SBATCH_FAIL\" ]; then\n"
+            + "  if [ -n \"$FAKE_UNSCHEDULE\" ]; then rm -f \"$FAKE_UNSCHEDULE\"; fi\n"
             + "  echo 'sbatch: error: Batch job submission failed' >&2; exit 1\n"
+            + "fi\n"
+            + "if [ -n \"$FAKE_REFUSALS\" ] && [ \"$(cat \"$FAKE_REFUSALS\")\" -gt 0 ]; then\n"
+            + "  echo $(($(cat \"$FAKE_REFUSALS\") - 1)) > \"$FAKE_REFUSALS\"\n"
+            + "  echo 'sbatch: error: Batch job submission failed: Unexpected message received'"
+            + " >&2\n"
+            + "  exit 1\n"
             + "fi\n"
             + "n=$(cat \"$FAKE_COUNTER\" 2>/dev/null || echo 9100); n=$((n+1))\n"
             + "echo \"$n\" > \"$FAKE_COUNTER\"; echo \"$n\"\n");
@@ -62,7 +72,8 @@ public class ScheduleScriptTest {
     Files.createDirectories(schedule.dir());
     Files.writeString(
         schedule.script(),
-        schedule.script(TOKEN, Duration.ofMinutes(15), Instant.parse("2026-10-01T16:00:00Z")));
+        schedule.script(
+            TOKEN, Duration.ofMinutes(15), Instant.parse("2026-10-01T16:00:00Z"), RETRY_DELAYS));
     Files.writeString(schedule.active(), TOKEN + "\n");
   }
 
@@ -129,14 +140,50 @@ public class ScheduleScriptTest {
         Files.readString(schedule.log()).contains("does not hold this schedule's token"));
   }
 
+  private long sbatchCalls() throws IOException {
+    return calls().stream().filter("sbatch"::equals).count();
+  }
+
   @Test
-  public void aFailedResubmissionIsRecordedAndThePassStillRuns() throws Exception {
+  public void aResubmissionRefusedEveryTimeIsRecordedAndThePassStillRuns() throws Exception {
     assertEquals(70, runAsJob("9100", Map.of("FAKE_SBATCH_FAIL", "1")));
+    assertEquals("1 attempt + 2 retries", 3, sbatchCalls());
     assertTrue(Files.exists(schedule.stopped()));
     assertFalse(Files.exists(schedule.jobIdFile()));
     assertTrue(calls().get(calls().size() - 1).startsWith("ran: watch --once"));
     String output = Files.readString(schedule.log());
-    assertTrue(output, output.contains("resubmission failed; the schedule has stopped"));
+    assertTrue(output, output.contains("resubmission failed; trying again in 0s"));
+    assertTrue(output, output.contains("resubmission failed; trying again in 1s"));
+    assertTrue(
+        output,
+        output.contains("resubmission failed on all 3 attempts; the schedule has stopped"));
     assertTrue(output, output.contains("sbatch: error: Batch job submission failed"));
+  }
+
+  @Test
+  public void aRefusedResubmissionIsRetriedAndTheScheduleGoesOn() throws Exception {
+    Path refusals = log.resolveSibling("refusals");
+    Files.writeString(refusals, "2\n");
+    assertEquals(70, runAsJob("9100", Map.of("FAKE_REFUSALS", refusals.toString())));
+    assertEquals(3, sbatchCalls());
+    assertFalse("not stopped", Files.exists(schedule.stopped()));
+    assertEquals("9101", Files.readString(schedule.jobIdFile()).trim());
+    assertTrue(calls().get(calls().size() - 1).startsWith("ran: watch --once"));
+    String output = Files.readString(schedule.log());
+    assertTrue(output, output.contains("Unexpected message received"));
+    assertTrue(output, output.contains("next pass is Slurm job 9101"));
+    assertFalse(output, output.contains("the schedule has stopped"));
+  }
+
+  @Test
+  public void unschedulingWhileARetryWaitsEndsTheScriptWithoutAPass() throws Exception {
+    Map<String, String> env =
+        Map.of("FAKE_SBATCH_FAIL", "1", "FAKE_UNSCHEDULE", schedule.active().toString());
+    assertEquals(0, runAsJob("9100", env));
+    assertEquals("no retry once unscheduled", 1, sbatchCalls());
+    assertFalse(calls().toString(), calls().stream().anyMatch(c -> c.startsWith("ran: ")));
+    assertFalse(Files.exists(schedule.stopped()));
+    assertTrue(
+        Files.readString(schedule.log()).contains("no longer holds this schedule's token"));
   }
 }
