@@ -7,11 +7,11 @@ Continuous integration for speculative decoding.
 Speculative decoding speeds up large-language-model inference: a small draft model proposes
 tokens and the large target model verifies them in one pass. The speedup depends on how many draft
 tokens the target accepts. Fine-tuning or RL post-training the target can quietly lower that
-acceptance, so outputs stay correct while serving gets slower and more expensive. draftwatch is for
-ML engineers who fine-tune target models on a Slurm cluster or a single GPU machine. It watches a
-training run's checkpoint directory, measures draft acceptance on each new checkpoint, stores every
-result with full provenance, compares only results that are comparable, and alerts at the
-checkpoint where acceptance regresses.
+acceptance, so outputs stay correct while serving gets slower and more expensive. We built
+draftwatch for ML engineers who fine-tune target models on a Slurm cluster or a single GPU machine.
+It watches a training run's checkpoint directory, measures draft acceptance on each new checkpoint,
+stores every result with full provenance, compares only results that are comparable, and alerts at
+the checkpoint where acceptance regresses.
 
 ```
 new checkpoint ──▶ trigger rules ──▶ measurement job ──▶ result store ──▶ regression detectors ──▶ alerts / retrain draft
@@ -162,7 +162,7 @@ cluster) is described in `evaluation/README.md`.
 
 ## Feature Status
 
-Every functional requirement in the Phase 1 proposal (Section 6) is implemented and tested.
+We implemented and tested every functional requirement in the Phase 1 proposal (Section 6).
 
 | Functional Requirement (from Phase 1) | Status | Where to Find It |
 |---|---|---|
@@ -181,7 +181,7 @@ Every functional requirement in the Phase 1 proposal (Section 6) is implemented 
 | FR-13: The eleven commands | Complete | `app/` (one `CliCommand` per command) |
 | FR-14: One writer per state directory; take over only a provably stale lock | Complete | `store/StateLock` |
 
-The proposal's objective 7 (validation on real runs, Section 11's timeline) is tracked separately:
+We track the proposal's objective 7 (validation on real runs, Section 11's timeline) separately:
 
 | Evaluation milestone (from Phase 1) | Status | Where to Find It |
 |---|---|---|
@@ -200,18 +200,18 @@ The proposal's objective 7 (validation on real runs, Section 11's timeline) is t
 
 | Change | Reason |
 |---|---|
-| Added a pilot (P1–P4) before the full runs | To measure throughput, check that a prompt's counts do not depend on the other prompts, and choose the fine-tuning recipe, before spending about 47 GPU-hours on the full runs. |
-| The measurement harness moved to version 0.2.0, with vLLM prefix caching turned off and checked after loading | The pilot found that with prefix caching on, 3 to 4 of 200 code prompts gave different counts depending on which prompts ran before them. The new version keeps old and new reports from being compared. |
-| Training uses eager attention and stops when the weights stop being finite | PyTorch's SDPA backward pass gave NaN gradients on one padded micro-batch in the pilot. |
-| The second model family is SmolLM2 (1.7B target, 360M draft) | Llama 3.2 and Gemma 3 are gated on the Hugging Face Hub behind manual license approval; SmolLM2 is not. |
-| Adapter checkpoints became a separate study | Both targets are small enough to fine-tune fully on one GPU, so the runs use full checkpoints. |
-| Detectors are scored offline, by a separate scoring tool | Probes of 25 to 200 prompts are built as subsets of each stored 1,000-prompt measurement and replayed through the same detector classes `watch` uses. This scores 500 probes per size from one measurement, with no extra GPU time. It lives in its own Gradle source set so the engine does not depend on it. |
-| The evaluation's results and scoring output are committed to the repository, with cluster paths replaced by `/scratch/user` | So every reported number traces to a committed file and its SHA-256. |
-| The schedule slipped by about two weeks | The full runs were due by November 1 and ran on November 5 and 6. The noise study, calibration, retraining-loop, robustness, and performance milestones have not started. |
+| We added a pilot (P1–P4) before the full runs | To measure throughput, check that a prompt's counts do not depend on the other prompts, and choose the fine-tuning recipe, before spending about 47 GPU-hours on the full runs. |
+| We moved the measurement harness to version 0.2.0, with vLLM prefix caching turned off and checked after loading | The pilot found that with prefix caching on, 3 to 4 of 200 code prompts gave different counts depending on which prompts ran before them. The new version keeps old and new reports from being compared. |
+| We train with eager attention and stop when the weights stop being finite | PyTorch's SDPA backward pass gave NaN gradients on one padded micro-batch in the pilot. |
+| We chose SmolLM2 (1.7B target, 360M draft) as the second model family | Llama 3.2 and Gemma 3 are gated on the Hugging Face Hub behind manual license approval; SmolLM2 is not. |
+| We made adapter checkpoints a separate study | Both targets are small enough to fine-tune fully on one GPU, so our runs use full checkpoints. |
+| We score the detectors offline, with a separate scoring tool | Probes of 25 to 200 prompts are built as subsets of each stored 1,000-prompt measurement and replayed through the same detector classes `watch` uses. This scores 500 probes per size from one measurement, with no extra GPU time. It lives in its own Gradle source set so the engine does not depend on it. |
+| We committed the evaluation's results and scoring output to the repository, with cluster paths replaced by `/scratch/user` | So every number we report traces to a committed file and its SHA-256. |
+| Our schedule slipped by about two weeks | The full runs were due by November 1 and ran on November 5 and 6. The noise study and calibration have not started, and the retraining loop and the multi-day run with injected failures are partial. |
 
 ## Design Patterns and Principles Applied
 
-Each pattern is justified in its class's Javadoc; `docs/ARCHITECTURE.md` has the full table and
+We justify each pattern in its class's Javadoc; `docs/ARCHITECTURE.md` has the full table and
 `docs/uml/class-diagram.md` the class diagrams.
 
 | Pattern / Principle | Where | Why |
@@ -234,6 +234,8 @@ Each pattern is justified in its class's Javadoc; `docs/ARCHITECTURE.md` has the
 
 ## Testing
 
+We test from single classes up to real runs on a cluster:
+
 - **Unit tests:** JUnit 4.13.2, 697 Java tests in 84 classes, one test package per main package.
   They cover every detector, trigger rule, job state transition, configuration rule, estimator,
   and report rule, and every scoring metric. Statistical code uses seeded random number
@@ -252,13 +254,14 @@ Each pattern is justified in its class's Javadoc; `docs/ARCHITECTURE.md` has the
     with byte-identical output.
 - **Python:** 28 `unittest` tests for the reference harness and 62 for the evaluation tooling,
   standard library only (no vLLM or GPU).
-- **Coverage:** 89.5% of lines and 74.5% of branches of the engine and the scoring tool, measured
-  with JaCoCo 0.8.12 (run separately; it is not a build dependency).
+- **Coverage:** 89.6% of lines and 75.3% of branches of the engine, the scoring tool, and the
+  benchmark at v1.0.1, measured with JaCoCo 0.8.12 (we run it separately; it is not a build
+  dependency).
 - **Continuous integration:** GitHub Actions builds, runs every test, and runs the demo on every
   push to `main` and every pull request.
-- **System test on a cluster:** the full evaluation runs on Explorer, with draftwatch watching four
-  targets for about five days (453 passes). The scoring tool's cross-check reproduces all 188 compared B0 and A
-  verdicts of the live `detections.log` exactly.
+- **System test on a cluster:** we ran the full evaluation on Explorer, with draftwatch watching
+  four targets for about five days (453 passes). The scoring tool's cross-check reproduces all 188
+  compared B0 and A verdicts of the live `detections.log` exactly.
 
 ```bash
 ./gradlew build                                          # everything: Java and Python
@@ -280,16 +283,16 @@ scripts/demo.sh                                          # the primary use case 
   1, 2, and 4 minutes before it stops, and a stop raises a `SCHEDULE STOPPED` alert; neither has
   run on Explorer yet.
 - **Four measurements were never taken.** Slurm refused four submissions ("Unexpected message
-  received"); they were alerted but not resubmitted. The scoring tool lists them and scores
-  without them. Such a refusal is now retried: the next `watch` pass submits the job again, up to
-  `max_retries` (ARCHITECTURE.md, "Job state machine"). The four measurements themselves have not
-  been taken again; `draftwatch submit <target> <ckpt> --probe <id>` takes one without measuring
+  received"); they were alerted, but we did not resubmit them. The scoring tool lists them and
+  scores without them. Such a refusal is now retried: the next `watch` pass submits the job again,
+  up to `max_retries` (ARCHITECTURE.md, "Job state machine"). We have not taken the four
+  measurements again; `draftwatch submit <target> <ckpt> --probe <id>` takes one without measuring
   the target's other probes again.
 - **B0's intervals are too narrow at small probe sizes:** they cover the reference value 92.0% to
   93.2% of the time at 25 prompts, against an expected 95.3%.
-- **Not yet tested on GPUs or over long periods:** adapter checkpoints, repeated measurements of
-  one checkpoint (the noise study), and a scheduled run of three days or more.
-- **Detector defaults are not yet calibrated** on the real runs.
+- **We have not yet tested on GPUs or over long periods:** adapter checkpoints, repeated
+  measurements of one checkpoint (the noise study), and a scheduled run of three days or more.
+- **We have not yet calibrated the detector defaults** on the real runs.
 - **The cost estimates for probes of 25 and 50 prompts include a pilot measurement** taken with
   harness version 0.1.0; the output labels each row with its harness versions.
 
