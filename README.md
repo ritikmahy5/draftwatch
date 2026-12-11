@@ -25,7 +25,7 @@ draftwatch is a command-line tool; there is no hosted application.
 | Member | GitHub Username | Role |
 |---|---|---|
 | Ritik Pankaj Mahyavanshi | [@ritikmahy5](https://github.com/ritikmahy5) | Design, implementation, tests, cluster runs, and evaluation |
-| Yanzhe Xi | [@v1Lt](https://github.com/v1Lt) | Team member |
+| Yanzhe Xi | [@v1Lt](https://github.com/v1Lt) | Reliability fixes and benchmarking (v1.0.1): retries for refused Slurm submissions, the scheduled watch's resubmission backoff and stop alert, `submit --probe`, and the fingerprinting benchmark |
 
 ## Repository Structure
 
